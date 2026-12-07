@@ -1,0 +1,72 @@
+# ConstraintTemplate mirroring policies/deny_privileged.rego for
+# in-cluster enforcement with Gatekeeper. Requires Gatekeeper >= 3.19,
+# which runs OPA v1 Rego.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sdenyprivileged
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sDenyPrivileged
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sdenyprivileged
+
+        import rego.v1
+
+        workload_kinds := {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"}
+
+        pod_spec := spec if {
+        	input.review.object.kind == "CronJob"
+        	spec := input.review.object.spec.jobTemplate.spec.template.spec
+        } else := spec if {
+        	input.review.object.kind == "Pod"
+        	spec := input.review.object.spec
+        } else := spec if {
+        	input.review.object.kind in workload_kinds
+        	spec := input.review.object.spec.template.spec
+        }
+
+        containers contains container if {
+        	some container in pod_spec.containers
+        }
+
+        containers contains container if {
+        	some container in object.get(pod_spec, "initContainers", [])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	container.securityContext.privileged == true
+        	msg := sprintf("container %q must not run privileged", [container.name])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	container.securityContext.allowPrivilegeEscalation == true
+        	msg := sprintf("container %q must set allowPrivilegeEscalation to false", [container.name])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	container.securityContext.runAsUser == 0
+        	msg := sprintf("container %q must not run as root (runAsUser 0)", [container.name])
+        }
+
+        violation contains {"msg": msg} if {
+        	pod_spec.hostNetwork == true
+        	msg := "workload must not use hostNetwork"
+        }
+
+        violation contains {"msg": msg} if {
+        	pod_spec.hostPID == true
+        	msg := "workload must not use hostPID"
+        }
+
+        violation contains {"msg": msg} if {
+        	pod_spec.hostIPC == true
+        	msg := "workload must not use hostIPC"
+        }

@@ -1,0 +1,63 @@
+# ConstraintTemplate mirroring policies/resource_limits.rego for
+# in-cluster enforcement with Gatekeeper. Requires Gatekeeper >= 3.19,
+# which runs OPA v1 Rego.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequireresourcelimits
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequireResourceLimits
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequireresourcelimits
+
+        import rego.v1
+
+        workload_kinds := {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"}
+
+        pod_spec := spec if {
+        	input.review.object.kind == "CronJob"
+        	spec := input.review.object.spec.jobTemplate.spec.template.spec
+        } else := spec if {
+        	input.review.object.kind == "Pod"
+        	spec := input.review.object.spec
+        } else := spec if {
+        	input.review.object.kind in workload_kinds
+        	spec := input.review.object.spec.template.spec
+        }
+
+        containers contains container if {
+        	some container in pod_spec.containers
+        }
+
+        containers contains container if {
+        	some container in object.get(pod_spec, "initContainers", [])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	not container.resources.requests.cpu
+        	msg := sprintf("container %q is missing a CPU request", [container.name])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	not container.resources.requests.memory
+        	msg := sprintf("container %q is missing a memory request", [container.name])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	not container.resources.limits.cpu
+        	msg := sprintf("container %q is missing a CPU limit", [container.name])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	not container.resources.limits.memory
+        	msg := sprintf("container %q is missing a memory limit", [container.name])
+        }

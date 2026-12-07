@@ -1,0 +1,54 @@
+# ConstraintTemplate mirroring policies/required_labels.rego for
+# in-cluster enforcement with Gatekeeper. Requires Gatekeeper >= 3.19,
+# which runs OPA v1 Rego.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequiredlabels
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequiredLabels
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            labels:
+              type: array
+              items:
+                type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequiredlabels
+
+        import rego.v1
+
+        kinds := {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Service", "ConfigMap"}
+
+        workload_kinds := {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"}
+
+        pod_template_labels := labels if {
+        	input.review.object.kind == "CronJob"
+        	labels := input.review.object.spec.jobTemplate.spec.template.metadata.labels
+        } else := labels if {
+        	input.review.object.kind in workload_kinds
+        	labels := input.review.object.spec.template.metadata.labels
+        }
+
+        violation contains {"msg": msg} if {
+        	object := input.review.object
+        	object.kind in kinds
+        	some label in input.parameters.labels
+        	not object.metadata.labels[label]
+        	msg := sprintf("%s %q is missing required label %q", [object.kind, object.metadata.name, label])
+        }
+
+        violation contains {"msg": msg} if {
+        	object := input.review.object
+        	some label in input.parameters.labels
+        	labels := pod_template_labels
+        	not labels[label]
+        	msg := sprintf("%s %q Pod template is missing required label %q", [object.kind, object.metadata.name, label])
+        }

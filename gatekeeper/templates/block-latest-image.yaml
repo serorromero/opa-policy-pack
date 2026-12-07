@@ -1,0 +1,60 @@
+# ConstraintTemplate mirroring policies/block_latest_image.rego for
+# in-cluster enforcement with Gatekeeper. Requires Gatekeeper >= 3.19,
+# which runs OPA v1 Rego.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sblocklatestimage
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sBlockLatestImage
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sblocklatestimage
+
+        import rego.v1
+
+        workload_kinds := {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"}
+
+        pod_spec := spec if {
+        	input.review.object.kind == "CronJob"
+        	spec := input.review.object.spec.jobTemplate.spec.template.spec
+        } else := spec if {
+        	input.review.object.kind == "Pod"
+        	spec := input.review.object.spec
+        } else := spec if {
+        	input.review.object.kind in workload_kinds
+        	spec := input.review.object.spec.template.spec
+        }
+
+        containers contains container if {
+        	some container in pod_spec.containers
+        }
+
+        containers contains container if {
+        	some container in object.get(pod_spec, "initContainers", [])
+        }
+
+        violation contains {"msg": msg} if {
+        	some container in containers
+        	is_latest(container.image)
+        	msg := sprintf("container %q uses image %q with the :latest tag (or no tag); pin a specific version", [container.name, container.image])
+        }
+
+        is_latest(image) if {
+        	endswith(image, ":latest")
+        }
+
+        is_latest(image) if {
+        	not has_tag(image)
+        	not contains(image, "@")
+        }
+
+        has_tag(image) if {
+        	parts := split(image, "/")
+        	last := parts[count(parts) - 1]
+        	contains(last, ":")
+        }

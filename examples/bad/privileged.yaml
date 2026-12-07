@@ -1,0 +1,39 @@
+# Violates: privileged containers (privileged: true, runAsUser 0,
+# allowPrivilegeEscalation: true, and hostNetwork). Everything else
+# is compliant.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: team-a
+  labels:
+    app: web
+    team: platform
+    environment: staging
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+        team: platform
+        environment: staging
+    spec:
+      hostNetwork: true
+      containers:
+        - name: web
+          image: nginx:1.27.4
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            privileged: true
+            allowPrivilegeEscalation: true
+            runAsUser: 0
